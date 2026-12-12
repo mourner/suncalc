@@ -152,7 +152,7 @@ function getSetJ(h0, a, b, sa, sb, dt, lw, phi, decT) {
 
     const cosH0 = (s0 - sin(phi) * sin(decT)) / (cos(phi) * cos(decT));
     const H0 = cosH0 <= -1 ? PI : cosH0 >= 1 ? 0 : acos(cosH0);
-    let d = dt + (rising ? -H0 : H0) / (2 * PI);
+    let d = dt + (dt === b ? -H0 : H0) / (2 * PI);
     let dx = b - a;
 
     for (;;) {
@@ -226,14 +226,25 @@ export function getTimes(date, lat, lng, height = 0, utcOffset) {
 
     for (const [angle, riseName, setName] of times) {
         const h0 = (angle + dh) * rad;
-        let jrise = getSetJ(h0, dt - 0.5, dt, sNadir1, sNoon, dt, lw, phi, dec);
-        let jset = getSetJ(h0, dt, dt + 0.5, sNoon, sNadir2, dt, lw, phi, dec);
-        if (next && !(jrise >= start)) jrise = getSetJ(h0, dt + 0.5, dt2, sNadir2, sNoon2, dt2, lw, phi, dec2);
-        if (prev && !(jset < end)) jset = getSetJ(h0, dt2, dt - 0.5, sNoon2, sNadir1, dt2, lw, phi, dec2);
+        let am = getSetJ(h0, dt - 0.5, dt, sNadir1, sNoon, dt, lw, phi, dec);
+        let pm = getSetJ(h0, dt, dt + 0.5, sNoon, sNadir2, dt, lw, phi, dec);
+        const nextAM = next && !(am >= start);
+        const prevPM = prev && !(pm < end);
+        if (nextAM) am = getSetJ(h0, dt + 0.5, dt2, sNadir2, sNoon2, dt2, lw, phi, dec2);
+        if (prevPM) pm = getSetJ(h0, dt2, dt - 0.5, sNoon2, sNadir1, dt2, lw, phi, dec2);
 
-        // NaN (the Sun never reaches this altitude) or outside the window: report null, not Invalid Date
-        result[riseName] = jrise >= start && jrise < end ? fromJulian(jrise + J2000) : null;
-        result[setName] = jset >= start && jset < end ? fromJulian(jset + J2000) : null;
+        // Near the poles the change in declination can outweigh the daily rotation:
+        // the Sun can set before solar noon or rise after it. Use the solver's bracket direction.
+        result[riseName] = null;
+        result[setName] = null;
+        if (am >= start && am < end) {
+            const rising = nextAM ? sNadir2 < sNoon2 : sNadir1 < sNoon;
+            result[rising ? riseName : setName] = fromJulian(am + J2000);
+        }
+        if (pm >= start && pm < end) {
+            const rising = prevPM ? sNoon2 < sNadir1 : sNoon < sNadir2;
+            result[rising ? riseName : setName] = fromJulian(pm + J2000);
+        }
     }
 
     // polar day/night: when the Sun never crosses the standard rise/set altitude, flag which side it
