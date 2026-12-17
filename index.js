@@ -140,19 +140,19 @@ function solarTransit(dt, lw) {
 }
 
 // time the Sun reaches altitude h0 within the half day [a, b] between transit and nadir, given the
-// sine of its altitude at both ends; NaN if it doesn't cross h0 there (altitude is monotonic over the
-// half day, so a sign change means exactly one crossing). Seeds from the hour angle at transit
+// sine of its altitude at both ends. Assumes at most one crossing per half day and returns NaN
+// if the ends don't bracket h0. Seeds from the hour angle at transit
 // declination, then Newton on sin(h) kept inside a shrinking bracket, bisecting whenever a step leaves
 // it or fails to halve the previous step (as in rtsafe) — on near-grazing days the slope is tiny, so
 // plain Newton steps land days away or ping-pong inside the bracket, barely shrinking it.
 function getSetJ(h0, a, b, sa, sb, dt, lw, phi, decT) {
     const s0 = sin(h0);
     const rising = sa < sb;
-    if (!((sa - s0) * (sb - s0) <= 0)) return NaN; // stays above / below h0 all half day, or NaN input
+    if (!((sa - s0) * (sb - s0) <= 0)) return NaN; // no bracket, or NaN input
 
     const cosH0 = (s0 - sin(phi) * sin(decT)) / (cos(phi) * cos(decT));
     const H0 = cosH0 <= -1 ? PI : cosH0 >= 1 ? 0 : acos(cosH0);
-    let d = dt + (rising ? -H0 : H0) / (2 * PI);
+    let d = dt + (dt === b ? -H0 : H0) / (2 * PI);
     let dx = b - a;
 
     for (;;) {
@@ -226,18 +226,24 @@ export function getTimes(date, lat, lng, height = 0, utcOffset) {
 
     for (const [angle, riseName, setName] of times) {
         const h0 = (angle + dh) * rad;
-        let jrise = getSetJ(h0, dt - 0.5, dt, sNadir1, sNoon, dt, lw, phi, dec);
-        let jset = getSetJ(h0, dt, dt + 0.5, sNoon, sNadir2, dt, lw, phi, dec);
-        if (next && !(jrise >= start)) jrise = getSetJ(h0, dt + 0.5, dt2, sNadir2, sNoon2, dt2, lw, phi, dec2);
-        if (prev && !(jset < end)) jset = getSetJ(h0, dt2, dt - 0.5, sNoon2, sNadir1, dt2, lw, phi, dec2);
+        result[riseName] = result[setName] = null;
 
-        // NaN (the Sun never reaches this altitude) or outside the window: report null, not Invalid Date
-        result[riseName] = jrise >= start && jrise < end ? fromJulian(jrise + J2000) : null;
-        result[setName] = jset >= start && jset < end ? fromJulian(jset + J2000) : null;
+        // Near the poles the Sun can set before noon or rise after it.
+        function crossing(a, b, sa, sb, noon, decT) {
+            const name = sa < sb ? riseName : setName;
+            if (result[name]) return; // prefer the event from this solar day
+            const d = getSetJ(h0, a, b, sa, sb, noon, lw, phi, decT);
+            if (d >= start && d < end) result[name] = fromJulian(d + J2000);
+        }
+
+        crossing(dt - 0.5, dt, sNadir1, sNoon, dt, dec);
+        crossing(dt, dt + 0.5, sNoon, sNadir2, dt, dec);
+        if (next) crossing(dt + 0.5, dt2, sNadir2, sNoon2, dt2, dec2);
+        if (prev) crossing(dt2, dt - 0.5, sNoon2, sNadir1, dt2, dec2);
     }
 
     // polar day/night: when the Sun never crosses the standard rise/set altitude, flag which side it
-    // stays on by comparing its altitude at solar noon (its daily maximum) against that threshold.
+    // stays on by comparing its altitude at solar noon against that threshold.
     if (result.sunrise === null && result.sunset === null) {
         const noonAlt = altitude(0, phi, dec);
         const riseSetAlt = (times[0][0] + dh) * rad;
