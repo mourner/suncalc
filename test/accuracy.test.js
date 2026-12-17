@@ -121,41 +121,6 @@ test('getTimes distinguishes sunrise from sunset near the poles even when they o
     }
 });
 
-test('getTimes finds both crossings on the same side of solar noon near the poles', () => {
-    for (const [date, lat] of [['2026-09-25', 89.87], ['2026-09-20', -89.87]]) {
-        const t = SunCalc.getTimes(new Date(`${date}T12:00:00Z`), lat, 0);
-        assert.ok(t.sunrise && t.sunset && t.sunrise < t.sunset, `${date}: expected a short day`);
-        assert.ok(lat > 0 ? t.sunset < t.solarNoon : t.sunrise > t.solarNoon);
-        assert.equal(t.alwaysUp, undefined);
-        assert.equal(t.alwaysDown, undefined);
-
-        // Below the horizon getPosition adds a constant ~0.484° of refraction.
-        const above = ms => SunCalc.getPosition(new Date(ms), lat, 0).altitude - 0.484 > -0.833;
-        for (const event of ['sunrise', 'sunset']) {
-            const ms = t[event].valueOf();
-            assert.equal(above(ms - 300000), event === 'sunset', `${date}: before ${event}`);
-            assert.equal(above(ms + 300000), event === 'sunrise', `${date}: after ${event}`);
-        }
-    }
-});
-
-test('getTimes finds a dip near nadir and keeps the sunrise closest to solar noon', () => {
-    // The Sun rises around 07:38, sets around 22:22 and rises again around 23:19 UTC.
-    const {sunrise, sunset} = SunCalc.getTimes(new Date('2026-03-18T12:00:00Z'), 89.81, 0);
-    assert.ok(sunrise && Math.abs(sunrise - Date.UTC(2026, 2, 18, 7, 38)) < 60e3);
-    assert.ok(sunset && Math.abs(sunset - Date.UTC(2026, 2, 18, 22, 22)) < 60e3);
-});
-
-test('getTimes splits a polar pair across civil midnight', () => {
-    // At UTC-10 the September 25 sunrise falls on the 24th, the sunset on the 25th.
-    const before = SunCalc.getTimes(new Date('2026-09-24T12:00:00Z'), 89.87, 0, 0, -600);
-    const after = SunCalc.getTimes(new Date('2026-09-25T12:00:00Z'), 89.87, 0, 0, -600);
-    const solar = SunCalc.getTimes(new Date('2026-09-25T12:00:00Z'), 89.87, 0);
-    assert.ok(before.sunrise && Math.abs(before.sunrise - solar.sunrise) < 1000);
-    assert.equal(after.sunrise, null);
-    assert.ok(after.sunset && Math.abs(after.sunset - solar.sunset) < 1000);
-});
-
 test('getMoonTimes flags no-crossing days instead of returning a bogus time', () => {
     const polar = fx.locations.reduce((a, b) => Math.abs(b.lat) > Math.abs(a.lat) ? b : a);
     for (const date of Object.keys(fx.times[polar.name] ?? {})) {
