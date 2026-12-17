@@ -139,20 +139,62 @@ function solarTransit(dt, lw) {
     return dt;
 }
 
-// time the Sun reaches altitude h0 within the half day [a, b] between transit and nadir, given the
-// sine of its altitude at both ends; NaN if it doesn't cross h0 there (altitude is monotonic over the
-// half day, so a sign change means exactly one crossing). Seeds from the hour angle at transit
-// declination, then Newton on sin(h) kept inside a shrinking bracket, bisecting whenever a step leaves
-// it or fails to halve the previous step (as in rtsafe) — on near-grazing days the slope is tiny, so
-// plain Newton steps land days away or ping-pong inside the bracket, barely shrinking it.
-function getSetJ(h0, a, b, sa, sb, dt, lw, phi, decT) {
-    const s0 = sin(h0);
+// Near the poles the seasonal drift in declination can move the altitude maximum or minimum
+// far enough from noon or nadir for the Sun to cross a level twice in the same half-day.
+function grazingTimes(s0, dt, lw, phi, start, end) {
+    function height(d) {
+        const c = sunCoords(toDaysTT(d));
+        return sin(phi) * sin(c.dec) + cos(phi) * cos(c.dec) * cos(siderealTime(d, lw) - c.ra) - s0;
+    }
+
+    function bisect(a, b, left) {
+        for (let i = 0; i < 27; i++) { // under 1 ms over a day
+            const m = (a + b) / 2;
+            if (left(m)) a = m; else b = m;
+        }
+        return (a + b) / 2;
+    }
+
+    // A quarter day on either side of each noon or nadir brackets a possible turning point.
+    // Check the slope with a ~1 s central difference, including any adjacent solar day.
+    const risingAt = d => height(d + 1e-5) > height(d - 1e-5);
+    const points = [start];
+    for (let i = -2; i <= 2; i++) {
+        const t = dt + i * 0.5;
+        const a = Math.max(start, t - 0.25), b = Math.min(end, t + 0.25);
+        if (a >= b) continue;
+        const rising = risingAt(a);
+        if (rising !== risingAt(b)) points.push(bisect(a, b, d => risingAt(d) === rising));
+    }
+    points.push(end);
+
+    let rise, set;
+    for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i];
+        const ha = height(a), hb = height(b);
+        if (ha * hb > 0 || hb === 0) continue; // include start, exclude end
+        const rising = ha < hb;
+        const d = ha === 0 ? a : bisect(a, b, t => (height(t) < 0) === rising);
+        // When an event repeats, prefer the one closest to this day's solar noon.
+        if (rising) {
+            if (rise === undefined || abs(d - dt) < abs(rise - dt)) rise = d;
+        } else if (set === undefined || abs(d - dt) < abs(set - dt)) set = d;
+    }
+    return [rise, set];
+}
+
+// time the Sun crosses sin(h) = s0 within [a, b], given the sine of its altitude at both ends.
+// Seeds from the hour angle at transit declination, then Newton on sin(h) kept inside a shrinking
+// bracket, bisecting whenever a step leaves it or fails to halve the previous step (as in rtsafe).
+// On near-grazing days the slope is tiny, so plain Newton steps can land days away or ping-pong
+// inside the bracket, barely shrinking it.
+function getSetJ(s0, a, b, sa, sb, dt, lw, phi, decT) {
     const rising = sa < sb;
-    if (!((sa - s0) * (sb - s0) <= 0)) return NaN; // stays above / below h0 all half day, or NaN input
+    if (!((sa - s0) * (sb - s0) <= 0)) return NaN; // no crossing, or NaN input
 
     const cosH0 = (s0 - sin(phi) * sin(decT)) / (cos(phi) * cos(decT));
     const H0 = cosH0 <= -1 ? PI : cosH0 >= 1 ? 0 : acos(cosH0);
-    let d = dt + (dt === b ? -H0 : H0) / (2 * PI);
+    let d = dt + (rising ? -H0 : H0) / (2 * PI);
     let dx = b - a;
 
     for (;;) {
@@ -200,8 +242,8 @@ export function getTimes(date, lat, lng, height = 0, utcOffset) {
     const dt = solarDayTransit(date, lw, utcOffset);
     const dec = sunCoords(toDaysTT(dt)).dec; // declination at transit, shared by every rise/set solve
 
-    // sine of the Sun's altitude at transit and at the nadirs either side (H = 0 and π), bracketing
-    // every rise and set; the nadirs use their own declination, which matters on regime-boundary days
+    // Sine of the Sun's altitude at transit and at the nadirs either side (H = 0 and π).
+    // The nadirs use their own declination, which matters on regime-boundary days.
     const sNoon = cos(phi - dec);
     const sNadir1 = -cos(phi + sunCoords(toDaysTT(dt - 0.5)).dec);
     const sNadir2 = -cos(phi + sunCoords(toDaysTT(dt + 0.5)).dec);
@@ -224,31 +266,36 @@ export function getTimes(date, lat, lng, height = 0, utcOffset) {
         nadir: fromJulian((next && dt2 - 0.5 < end ? dt2 : dt) - 0.5 + J2000)
     };
 
-    for (const [angle, riseName, setName] of times) {
-        const h0 = (angle + dh) * rad;
-        let am = getSetJ(h0, dt - 0.5, dt, sNadir1, sNoon, dt, lw, phi, dec);
-        let pm = getSetJ(h0, dt, dt + 0.5, sNoon, sNadir2, dt, lw, phi, dec);
-        const nextAM = next && !(am >= start);
-        const prevPM = prev && !(pm < end);
-        if (nextAM) am = getSetJ(h0, dt + 0.5, dt2, sNadir2, sNoon2, dt2, lw, phi, dec2);
-        if (prevPM) pm = getSetJ(h0, dt2, dt - 0.5, sNoon2, sNadir1, dt2, lw, phi, dec2);
+    // Only look for displaced extrema near a threshold. In x quarter-days from noon or nadir,
+    // declination can shift sin(h) by at most drift * x, while rotation costs ~cos(phi) * x².
+    // Bound the possible overshoot by the drift alone at the poles, and by its square / cos(phi)
+    // elsewhere, leaving a margin for the slight variation in the length of the solar day.
+    const drift = 0.12 * rad; // upper bound on declination change in six hours
+    const margin = Math.min(drift, drift * drift / cos(phi));
+    const lowNoon = Math.min(sNoon, sNoon2);
+    const highNadir = Math.max(sNadir1, sNadir2);
 
-        // Near the poles the change in declination can outweigh the daily rotation:
-        // the Sun can set before solar noon or rise after it. Use the solver's bracket direction.
-        result[riseName] = null;
-        result[setName] = null;
-        if (am >= start && am < end) {
-            const rising = nextAM ? sNadir2 < sNoon2 : sNadir1 < sNoon;
-            result[rising ? riseName : setName] = fromJulian(am + J2000);
+    for (const [angle, riseName, setName] of times) {
+        const s0 = sin((angle + dh) * rad);
+        let jrise, jset;
+        // If a nadir is higher than a noon, even a single crossing can go the opposite way.
+        if ((s0 >= lowNoon && s0 <= highNadir) || abs(s0 - sNoon) < margin || abs(s0 - sNoon2) < margin ||
+            abs(s0 - sNadir1) < margin || abs(s0 - sNadir2) < margin) {
+            [jrise, jset] = grazingTimes(s0, dt, lw, phi, start, end);
+        } else {
+            jrise = getSetJ(s0, dt - 0.5, dt, sNadir1, sNoon, dt, lw, phi, dec);
+            jset = getSetJ(s0, dt, dt + 0.5, sNoon, sNadir2, dt, lw, phi, dec);
+            if (next && !(jrise >= start)) jrise = getSetJ(s0, dt + 0.5, dt2, sNadir2, sNoon2, dt2, lw, phi, dec2);
+            if (prev && !(jset < end)) jset = getSetJ(s0, dt2, dt - 0.5, sNoon2, sNadir1, dt2, lw, phi, dec2);
         }
-        if (pm >= start && pm < end) {
-            const rising = prevPM ? sNoon2 < sNadir1 : sNoon < sNadir2;
-            result[rising ? riseName : setName] = fromJulian(pm + J2000);
-        }
+
+        // Missing or outside the window: report null, not Invalid Date
+        result[riseName] = jrise >= start && jrise < end ? fromJulian(jrise + J2000) : null;
+        result[setName] = jset >= start && jset < end ? fromJulian(jset + J2000) : null;
     }
 
     // polar day/night: when the Sun never crosses the standard rise/set altitude, flag which side it
-    // stays on by comparing its altitude at solar noon (its daily maximum) against that threshold.
+    // stays on by comparing its altitude at solar noon against that threshold.
     if (result.sunrise === null && result.sunset === null) {
         const noonAlt = altitude(0, phi, dec);
         const riseSetAlt = (times[0][0] + dh) * rad;
