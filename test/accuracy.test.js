@@ -103,6 +103,22 @@ test('getTimes flags polar day/night instead of returning Invalid Date', () => {
     assert.ok(sawPolar, 'fixture matrix should include at least one polar day/night case');
 });
 
+// Near a grazing contact both crossings can fall within one two-hour sample.
+// Check the direction against the position model, independently of the quadratic fit.
+test('getMoonTimes keeps close moonrise and moonset on opposite sides of the extremum', () => {
+    for (const [date, lat] of [['2026-04-10', -66], ['2021-11-09', -64], ['2020-10-19', 70]]) {
+        const lng = 10;
+        const m = SunCalc.getMoonTimes(new Date(date), lat, lng, 0);
+        const height = (ms) => {
+            const p = SunCalc.getMoonPosition(new Date(ms), lat, lng);
+            return p.altitude + 0.2725 * Math.asin(6378.14 / p.distance) * 180 / Math.PI + 0.09;
+        };
+        assert.ok(m.rise && m.set, date);
+        assert.ok(height(+m.rise - 60000) < 0 && height(+m.rise + 60000) > 0, `rise on ${date}`);
+        assert.ok(height(+m.set - 60000) > 0 && height(+m.set + 60000) < 0, `set on ${date}`);
+    }
+});
+
 test('getMoonTimes flags no-crossing days instead of returning a bogus time', () => {
     const polar = fx.locations.reduce((a, b) => Math.abs(b.lat) > Math.abs(a.lat) ? b : a);
     for (const date of Object.keys(fx.times[polar.name] ?? {})) {

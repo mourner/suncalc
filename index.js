@@ -519,6 +519,17 @@ function refineMoonCross(tMs, lat, lng) {
     return tMs;
 }
 
+// Two close crossings can send Newton's method to the wrong side of the minimum
+// or maximum. Stay within the sign-changing bracket in this case.
+function bisectMoonCross(t, lat, lng, lo, hi, rising) {
+    for (let i = 0; i < 16; i++) { // at most 2 hours / 2^16, about 0.11 s
+        const mid = (lo + hi) / 2;
+        if ((moonHeight(hoursLater(t, mid), lat, lng) < 0) === rising) lo = mid;
+        else hi = mid;
+    }
+    return hoursLater(t, (lo + hi) / 2);
+}
+
 // the moon's local hour angle (radians, unwrapped) at a ms timestamp
 function moonHourAngle(t, lw) {
     const d = toDays(t);
@@ -555,7 +566,6 @@ export function getMoonTimes(date, lat, lng, utcOffset) {
         const xe = -b / (2 * a);
         const d = b * b - 4 * a * h1;
         let roots = 0, x1 = 0, x2 = 0;
-        const ye = (a * xe + b) * xe + h1;
 
         if (d >= 0) {
             const dx = sqrt(d) / (abs(a) * 2);
@@ -567,12 +577,21 @@ export function getMoonTimes(date, lat, lng, utcOffset) {
         }
 
         if (roots === 1) {
-            if (h0 < 0) rise = i + x1;
-            else set = i + x1;
+            const time = new Date(refineMoonCross(hoursLater(t, i + x1).valueOf(), lat, lng));
+            if (h0 < 0) rise = time;
+            else set = time;
 
-        } else if (roots === 2) {
-            rise = i + (ye < 0 ? x2 : x1);
-            set = i + (ye < 0 ? x1 : x2);
+        } else if (abs(xe) < 1 && (a > 0) === (h0 > 0)) {
+            // The fitted extremum can miss the horizon even when the actual curve crosses it.
+            // Use a sample on the other side to separate the two crossings.
+            const mid = h0 * h1 < 0 ? i : i + xe;
+            const hm = mid === i ? h1 : moonHeight(hoursLater(t, mid), lat, lng);
+            if (h0 * hm < 0 && hm * h2 < 0) {
+                const first = bisectMoonCross(t, lat, lng, i - 1, mid, h0 < 0);
+                const second = bisectMoonCross(t, lat, lng, mid, i + 1, h0 > 0);
+                rise = h0 < 0 ? first : second;
+                set = h0 < 0 ? second : first;
+            }
         }
 
         if (rise !== undefined && set !== undefined) break;
@@ -582,10 +601,8 @@ export function getMoonTimes(date, lat, lng, utcOffset) {
 
     const result = {};
 
-    // compare against undefined, not truthiness: a crossing at exactly hour 0 (midnight) is a real
-    // event whose numeric value is 0, which a truthy check would wrongly treat as "no event".
-    if (rise !== undefined) result.rise = new Date(refineMoonCross(hoursLater(t, rise).valueOf(), lat, lng));
-    if (set !== undefined) result.set = new Date(refineMoonCross(hoursLater(t, set).valueOf(), lat, lng));
+    if (rise !== undefined) result.rise = rise;
+    if (set !== undefined) result.set = set;
 
     // meridian crossings, reported whether or not the moon is above the horizon at the time
     const lw = rad * -lng;
