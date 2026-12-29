@@ -119,6 +119,24 @@ test('getMoonTimes keeps close moonrise and moonset on opposite sides of the ext
     }
 });
 
+test('getTimes distinguishes sunrise from sunset near the poles even when they occur in the opposite half-day', () => {
+    for (const [date, lat, offset, event, absent] of [
+        ['2026-09-25', 89.99, 0, 'sunset', 'sunrise'],
+        ['2026-09-20', -89.99, 0, 'sunrise', 'sunset'],
+        // Civil days that pick up the same crossings from adjacent solar days.
+        ['2026-09-24', 89.99, -420, 'sunset', 'sunrise'],
+        ['2026-09-21', -89.99, 540, 'sunrise', 'sunset']
+    ]) {
+        const times = SunCalc.getTimes(new Date(`${date}T12:00:00Z`), lat, 0, 0, offset);
+        assert.equal(times[absent], null, `${date}: unexpected ${absent}`);
+        assert.ok(times[event] instanceof Date, `${date}: missing ${event}`);
+        const t = times[event].valueOf();
+        const before = SunCalc.getPosition(new Date(t - 300000), lat, 0).altitude;
+        const after = SunCalc.getPosition(new Date(t + 300000), lat, 0).altitude;
+        assert.equal(after > before, event === 'sunrise', `${date}: wrong direction for ${event}`);
+    }
+});
+
 test('getMoonTimes flags no-crossing days instead of returning a bogus time', () => {
     const polar = fx.locations.reduce((a, b) => Math.abs(b.lat) > Math.abs(a.lat) ? b : a);
     for (const date of Object.keys(fx.times[polar.name] ?? {})) {
@@ -330,4 +348,22 @@ test('getMoonIllumination phase crosses the named values at the USNO phase insta
     // USNO times are rounded to the minute, so ~0.5 min mean is the floor
     assert.ok(sum / moonPhases.length < 1, `mean ${(sum / moonPhases.length).toFixed(2)} min`);
     assert.ok(max < 2, `max ${max.toFixed(2)} min`);
+});
+
+test('getMoonIllumination phase matches the USNO new/full moon instants before 1900', () => {
+    // aa.usno.navy.mil/api/moon/phases/year; the phase moves ~0.0000235 per minute
+    for (const [iso, target] of [
+        ['1700-07-16T09:34Z', 0],
+        ['1700-07-01T06:08Z', 0.5],
+        ['1776-07-15T15:25Z', 0],
+        ['1776-07-01T15:31Z', 0.5],
+        ['1800-07-21T21:47Z', 0],
+        ['1800-07-06T14:56Z', 0.5],
+        ['1850-07-09T14:28Z', 0],
+        ['1850-07-24T05:24Z', 0.5]
+    ]) {
+        const {phase} = SunCalc.getMoonIllumination(new Date(iso));
+        const err = Math.abs((phase - target + 1.5) % 1 - 0.5) * 29.530589 * 24 * 60;
+        assert.ok(err < 3, `${iso}: phase ${phase} is ${err.toFixed(1)} min off`);
+    }
 });
