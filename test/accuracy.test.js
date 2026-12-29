@@ -103,6 +103,24 @@ test('getTimes flags polar day/night instead of returning Invalid Date', () => {
     assert.ok(sawPolar, 'fixture matrix should include at least one polar day/night case');
 });
 
+test('getTimes distinguishes sunrise from sunset near the poles even when they occur in the opposite half-day', () => {
+    for (const [date, lat, offset, event, absent] of [
+        ['2026-09-25', 89.99, 0, 'sunset', 'sunrise'],
+        ['2026-09-20', -89.99, 0, 'sunrise', 'sunset'],
+        // Civil days that pick up the same crossings from adjacent solar days.
+        ['2026-09-24', 89.99, -420, 'sunset', 'sunrise'],
+        ['2026-09-21', -89.99, 540, 'sunrise', 'sunset']
+    ]) {
+        const times = SunCalc.getTimes(new Date(`${date}T12:00:00Z`), lat, 0, 0, offset);
+        assert.equal(times[absent], null, `${date}: unexpected ${absent}`);
+        assert.ok(times[event] instanceof Date, `${date}: missing ${event}`);
+        const t = times[event].valueOf();
+        const before = SunCalc.getPosition(new Date(t - 300000), lat, 0).altitude;
+        const after = SunCalc.getPosition(new Date(t + 300000), lat, 0).altitude;
+        assert.equal(after > before, event === 'sunrise', `${date}: wrong direction for ${event}`);
+    }
+});
+
 test('getMoonTimes flags no-crossing days instead of returning a bogus time', () => {
     const polar = fx.locations.reduce((a, b) => Math.abs(b.lat) > Math.abs(a.lat) ? b : a);
     for (const date of Object.keys(fx.times[polar.name] ?? {})) {
