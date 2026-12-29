@@ -47,10 +47,9 @@ const TOLERANCE = {
     // Moon distance — full ch.47 distance series. TARGET <500 km.
     'moon.distance_km': {mean: 100, max: 100},
 
-    // Moon times — ch.47 series + topocentric parallax feed the quadratic sampler, then a Newton
-    // polish against moonHeight (centre altitude + distance-varying semidiameter + horizon refraction)
-    // removes the parabola-root interpolation error. Mean ~0.26 min, max <1 min; the floor is USNO's
-    // whole-minute rounding.
+    // Moon times — ch.47 series + topocentric parallax, with each crossing bracketed between samples and
+    // solved directly against moonHeight (centre altitude + distance-varying semidiameter + horizon
+    // refraction). Mean ~0.26 min, max <1 min; the floor is USNO's whole-minute rounding.
     'moontime.rise': {mean: 0.4,  max: 0.9},
     'moontime.set': {mean: 0.4,  max: 0.9},
 
@@ -118,6 +117,22 @@ test('getTimes distinguishes sunrise from sunset near the poles even when they o
         const before = SunCalc.getPosition(new Date(t - 300000), lat, 0).altitude;
         const after = SunCalc.getPosition(new Date(t + 300000), lat, 0).altitude;
         assert.equal(after > before, event === 'sunrise', `${date}: wrong direction for ${event}`);
+    }
+});
+
+// Near a grazing contact both crossings can fall within one two-hour sample.
+// Check the direction against the position model, independently of the quadratic fit.
+test('getMoonTimes keeps close moonrise and moonset on opposite sides of the extremum', () => {
+    for (const [date, lat] of [['2026-04-10', -66], ['2021-11-09', -64], ['2020-10-19', 70]]) {
+        const lng = 10;
+        const m = SunCalc.getMoonTimes(new Date(date), lat, lng, 0);
+        const height = (ms) => {
+            const p = SunCalc.getMoonPosition(new Date(ms), lat, lng);
+            return p.altitude + 0.2725 * Math.asin(6378.14 / p.distance) * 180 / Math.PI + 0.09;
+        };
+        assert.ok(m.rise && m.set, date);
+        assert.ok(height(+m.rise - 60000) < 0 && height(+m.rise + 60000) > 0, `rise on ${date}`);
+        assert.ok(height(+m.set - 60000) > 0 && height(+m.set + 60000) < 0, `set on ${date}`);
     }
 });
 
