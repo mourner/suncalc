@@ -184,6 +184,20 @@ test('getTimes resolves the anchored solar day at every longitude (issue #187)',
     }
 });
 
+test('sun and moon times switch days at the reported solar nadir', () => {
+    const lat = 51.48, lng = 0;
+    // In Greenwich, solar midnight falls before civil midnight in November and after it in February.
+    for (const day of ['2026-11-03', '2026-02-11']) {
+        const noon = new Date(`${day}T12:00:00Z`);
+        const previous = new Date(noon - 86400e3);
+        const {nadir} = SunCalc.getTimes(noon, lat, lng);
+        for (const [instant, expected] of [[new Date(nadir - 1), previous], [nadir, noon]]) {
+            assert.deepEqual(SunCalc.getTimes(instant, lat, lng), SunCalc.getTimes(expected, lat, lng));
+            assert.deepEqual(SunCalc.getMoonTimes(instant, lat, lng), SunCalc.getMoonTimes(expected, lat, lng));
+        }
+    }
+});
+
 // regression for #189: getMoonTimes must scan the same day getTimes resolves (the local solar day
 // containing the instant), not the UTC day, which missed Boston's 20:23 EDT moonrise on Sep 30.
 test('getMoonTimes scans the local solar day getTimes resolves (issue #189)', () => {
