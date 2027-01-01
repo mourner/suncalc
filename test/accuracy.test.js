@@ -184,6 +184,21 @@ test('getTimes resolves the anchored solar day at every longitude (issue #187)',
     }
 });
 
+test('the solar day changes at the returned nadir, including for lunar events', () => {
+    // At Greenwich the nadir falls after UTC midnight in February and before it in November.
+    for (const month of [1, 10]) {
+        const noon = Date.UTC(2026, month, 11, 12);
+        const today = SunCalc.getTimes(new Date(noon), 0, 0);
+        const yesterday = new Date(noon - 86400e3);
+        const before = new Date(today.nadir.valueOf() - 1);
+
+        assert.deepEqual(SunCalc.getTimes(before, 0, 0), SunCalc.getTimes(yesterday, 0, 0));
+        assert.deepEqual(SunCalc.getTimes(today.nadir, 0, 0), today);
+        assert.deepEqual(SunCalc.getMoonTimes(before, 0, 0), SunCalc.getMoonTimes(yesterday, 0, 0));
+        assert.deepEqual(SunCalc.getMoonTimes(today.nadir, 0, 0), SunCalc.getMoonTimes(new Date(noon), 0, 0));
+    }
+});
+
 // regression for #189: getMoonTimes must scan the same day getTimes resolves (the local solar day
 // containing the instant), not the UTC day, which missed Boston's 20:23 EDT moonrise on Sep 30.
 test('getMoonTimes scans the local solar day getTimes resolves (issue #189)', () => {
