@@ -188,7 +188,18 @@ function civilMidnight(date, utcOffset) {
 function solarDayTransit(date, lw, utcOffset) {
     const anchor = utcOffset === undefined ? date.valueOf() : civilMidnight(date, utcOffset) + dayMs / 2;
     const lon = J0 + lw / (2 * PI);
-    return solarTransit(round(toDays(anchor) - lon) + lon, lw);
+    const d = toDays(anchor);
+    const guess = round(d - lon) + lon;
+    const noon = solarTransit(guess, lw);
+
+    // Rounding picks a mean solar day. Near midnight the actual nadir can be several minutes
+    // either side of that boundary. Compare at the same millisecond precision as getTimes.
+    if (utcOffset !== undefined || abs(d - guess) < 11 / 24) return noon;
+    if (d < guess) {
+        return anchor < fromJulian(noon - 0.5 + J2000) ? solarTransit(guess - 1, lw) : noon;
+    }
+    const next = solarTransit(guess + 1, lw);
+    return anchor >= fromJulian(next - 0.5 + J2000) ? next : noon;
 }
 
 // calculates sun times for a given date, latitude/longitude, and, optionally, the observer height
