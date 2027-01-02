@@ -123,7 +123,9 @@ export function addTime(angle, riseName, setName) {
 const J0 = 0.0009;
 
 function observerAngle(height) {
-    return -2.076 * sqrt(height) / 60;
+    // signed sqrt: a negative height (observer below the horizon, e.g. below sea level)
+    // raises the horizon by the same dip formula instead of producing NaN
+    return -2.076 * Math.sign(height) * sqrt(abs(height)) / 60;
 }
 
 // wrap an angle to (-PI, PI]
