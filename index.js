@@ -184,11 +184,23 @@ function civilMidnight(date, utcOffset) {
 }
 
 // solar transit (days since J2000) anchoring the day shared by getTimes and getMoonTimes: the one
-// nearest the instant (the solar day containing it), or nearest civil noon when an offset is given
+// for the solar day containing the instant, or nearest civil noon when an offset is given
 function solarDayTransit(date, lw, utcOffset) {
     const anchor = utcOffset === undefined ? date.valueOf() : civilMidnight(date, utcOffset) + dayMs / 2;
     const lon = J0 + lw / (2 * PI);
-    return solarTransit(round(toDays(anchor) - lon) + lon, lw);
+    const d = toDays(anchor);
+    const guess = round(d - lon) + lon;
+    const dt = solarTransit(guess, lw);
+    if (utcOffset !== undefined) return dt;
+
+    // Rounding uses mean solar time. Check the refined nadirs at the same millisecond precision
+    // as getTimes, since solar midnight can fall on either side of the estimated boundary.
+    if (anchor < fromJulian(dt - 0.5 + J2000)) return solarTransit(guess - 1, lw);
+    if (d > dt) {
+        const next = solarTransit(guess + 1, lw);
+        if (anchor >= fromJulian(next - 0.5 + J2000)) return next;
+    }
+    return dt;
 }
 
 // calculates sun times for a given date, latitude/longitude, and, optionally, the observer height
